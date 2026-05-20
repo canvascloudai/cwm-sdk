@@ -19,6 +19,7 @@ from .types import (
     RlStepResult,
     ChaosJob,
     MultiCloudJob,
+    PredictionJob,
     AsyncJobRef,
     ApiKey,
     CreateApiKeyResult,
@@ -359,6 +360,128 @@ class CloudWorldModel:
             if time.monotonic() >= deadline:
                 raise TimeoutError(
                     f"Multi-cloud job {job_id} did not complete within {timeout}s "
+                    f"(last status: {status!r})"
+                )
+            time.sleep(poll_interval)
+
+    # ------------------------------------------------------------------ #
+    # Predictive Scaling                                                   #
+    # ------------------------------------------------------------------ #
+
+    def validate_prediction(
+        self,
+        simulation_id: str,
+        traffic_forecast: Dict[str, Any],
+        test_steps: int = 100,
+        webhook_url: Optional[str] = None,
+    ) -> AsyncJobRef:
+        """Start an asynchronous prediction validation job.
+
+        Validates the given simulation's infrastructure against a traffic forecast
+        and returns a job reference that can be polled or passed to
+        :meth:`wait_for_prediction_job`.
+
+        Args:
+            simulation_id: ID of the simulation to validate.
+            traffic_forecast: Traffic forecast dict (see API docs for schema).
+            test_steps: Number of simulation ticks to test (default 100).
+            webhook_url: Optional HTTPS URL to receive completion callbacks.
+
+        Returns:
+            :class:`~cwm.types.AsyncJobRef` with ``jobId``.
+        """
+        body: Dict[str, Any] = {
+            "simulationId": simulation_id,
+            "trafficForecast": traffic_forecast,
+            "testSteps": test_steps,
+        }
+        if webhook_url:
+            body["webhookUrl"] = webhook_url
+        resp = self._request("POST", "/api/predictions/validate", body=body)
+        return _async_job_ref(resp["job"]["id"])
+
+    def optimize_prediction_thresholds(
+        self,
+        simulation_id: str,
+        traffic_forecast: Dict[str, Any],
+        test_steps: int = 100,
+        webhook_url: Optional[str] = None,
+    ) -> AsyncJobRef:
+        """Start an asynchronous autoscaling threshold optimization job.
+
+        Finds optimal scale-out / scale-in thresholds for the given simulation
+        against a traffic forecast and returns a job reference that can be polled
+        or passed to :meth:`wait_for_prediction_job`.
+
+        Args:
+            simulation_id: ID of the simulation to optimize.
+            traffic_forecast: Traffic forecast dict (see API docs for schema).
+            test_steps: Number of simulation ticks to test (default 100).
+            webhook_url: Optional HTTPS URL to receive completion callbacks.
+
+        Returns:
+            :class:`~cwm.types.AsyncJobRef` with ``jobId``.
+        """
+        body: Dict[str, Any] = {
+            "simulationId": simulation_id,
+            "trafficForecast": traffic_forecast,
+            "testSteps": test_steps,
+        }
+        if webhook_url:
+            body["webhookUrl"] = webhook_url
+        resp = self._request("POST", "/api/predictions/optimize-thresholds", body=body)
+        return _async_job_ref(resp["job"]["id"])
+
+    def get_prediction_job(self, job_id: str) -> PredictionJob:
+        """Poll the status of a prediction job."""
+        return self._request("GET", f"/api/predictions/jobs/{job_id}")
+
+    def get_prediction_results(self, job_id: str) -> PredictionJob:
+        """Return the full results of a completed prediction job."""
+        return self._request("GET", f"/api/predictions/jobs/{job_id}/results")
+
+    def wait_for_prediction_job(
+        self,
+        job_id: str,
+        poll_interval: float = 2.0,
+        timeout: float = 300.0,
+    ) -> PredictionJob:
+        """Block until a prediction job reaches a terminal state and return the results.
+
+        Polls ``GET /api/predictions/jobs/{job_id}`` every *poll_interval* seconds
+        until ``status`` is ``"completed"`` or ``"failed"``.  Raises
+        :class:`TimeoutError` if *timeout* seconds elapse without a terminal
+        state, and :class:`CwmError` if the job itself reports a failure.
+
+        Args:
+            job_id: The prediction job ID returned by :meth:`validate_prediction`
+                or :meth:`optimize_prediction_thresholds`.
+            poll_interval: Seconds to wait between status checks (default 2).
+            timeout: Maximum total seconds to wait before raising
+                :class:`TimeoutError` (default 300).
+
+        Returns:
+            The completed :class:`~cwm.types.PredictionJob` with full results.
+
+        Raises:
+            TimeoutError: If the job does not finish within *timeout* seconds.
+            CwmError: If the job finishes with ``status == "failed"``.
+        """
+        if not (isinstance(poll_interval, (int, float)) and poll_interval > 0):
+            raise ValueError(f"poll_interval must be a positive number, got {poll_interval!r}")
+        if not (isinstance(timeout, (int, float)) and timeout > 0):
+            raise ValueError(f"timeout must be a positive number, got {timeout!r}")
+        deadline = time.monotonic() + timeout
+        while True:
+            job = self.get_prediction_job(job_id)
+            status = job["status"]
+            if status == "completed":
+                return self.get_prediction_results(job_id)
+            if status in ("failed", "cancelled"):
+                raise CwmError(0, f"Prediction job {job_id} ended with status '{status}': {job.get('error') or 'no details'}")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Prediction job {job_id} did not complete within {timeout}s "
                     f"(last status: {status!r})"
                 )
             time.sleep(poll_interval)

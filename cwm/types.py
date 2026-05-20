@@ -238,5 +238,20 @@ class WorkloadProfile(TypedDict, total=False):
     dataResidencyRequirements: List[str]
 
 
+class PredictionJob(TypedDict, total=False):
+    id: str
+    type: str
+    status: str
+    baseSimulationId: str
+    validationResult: Dict[str, Any]
+    thresholdTests: List[Dict[str, Any]]
+    bestThresholds: Dict[str, Any]
+    recommendations: List[Dict[str, Any]]
+    trafficForecast: Dict[str, Any]
+    createdAt: str
+    completedAt: str
+    error: str
+
+
 class AsyncJobRef(TypedDict):
     jobId: str

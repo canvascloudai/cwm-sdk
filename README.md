@@ -1,6 +1,6 @@
 # Cloud World Model — Python SDK
 
-Install locally:
+Install from GitHub:
 
 ```bash
 pip install "git+https://github.com/canvascloudai/cwm-sdk.git"
